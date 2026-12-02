@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Play, RefreshCw, Trophy, Clock, Zap } from 'lucide-react';
+
+import { advance, east, initialBody, placeFood, size as GRID_SIZE, type Point } from './snakeRules';
 
 interface SnakeGameProps {
   onBack: () => void;
@@ -9,141 +11,94 @@ interface SnakeGameProps {
   recordGamePlayed: (gameType: 'snake', score: number) => void;
 }
 
-const GRID_SIZE = 20;
-const INITIAL_SPEED = 150;
+const keys: Record<string, Point> = {
+  ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 }, ArrowRight: east
+};
+const controls: Record<string, string> = { w: 'ArrowUp', s: 'ArrowDown', a: 'ArrowLeft', d: 'ArrowRight' };
 
 export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlayed }: SnakeGameProps) {
-  const [snake, setSnake] = useState<{ x: number; y: number }[]>([{ x: 10, y: 10 }]);
-  const [direction, setDirection] = useState<{ x: number; y: number }>({ x: 1, y: 0 });
-  const [food, setFood] = useState<{ x: number; y: number }>({ x: 5, y: 5 });
-  const [score, setScore] = useState<number>(0);
-  const [highScore, setHighScore] = useState<number>(() => {
-    const saved = localStorage.getItem('snake_highscore');
-    return saved ? parseInt(saved) : 0;
-  });
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [isGameOver, setIsGameOver] = useState<boolean>(false);
-  const [speed, setSpeed] = useState<number>(INITIAL_SPEED);
-  const [gameTime, setGameTime] = useState<number>(0);
-  
-  const gameLoopRef = useRef<NodeJS.Timeout | null>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [snake, setSnake] = useState(initialBody);
+  const [food, setFood] = useState<Point | null>({ x: 5, y: 5 });
+  const [score, setScore] = useState(0);
+  const [highScore, setHighScore] = useState(() => Number(localStorage.getItem('snake_highscore')) || 0);
+  const [phase, setPhase] = useState<'ready' | 'playing' | 'paused' | 'over'>('ready');
+  const [gameTime, setGameTime] = useState(0);
+  const [moves, setMoves] = useState(0);
+  const direction = useRef(east);
+  const turns = useRef<Point[]>([]);
+  const touch = useRef<Point | null>(null);
+  const isPlaying = phase === 'playing';
+  const isGameOver = phase === 'over';
+  const speed = Math.max(65, 150 - Math.floor(score / 50) * 10);
 
-  const generateFood = useCallback(() => {
-    let newFood: { x: number; y: number };
-    do {
-      newFood = {
-        x: Math.floor(Math.random() * GRID_SIZE),
-        y: Math.floor(Math.random() * GRID_SIZE)
-      };
-    } while (snake.some(seg => seg.x === newFood.x && seg.y === newFood.y));
-    return newFood;
-  }, [snake]);
-
-  const startGame = () => {
+  function startGame() {
     playAudio('click');
-    setSnake([{ x: 10, y: 10 }]);
-    setDirection({ x: 1, y: 0 });
-    setFood(generateFood());
+    direction.current = east;
+    turns.current = [];
+    setSnake(initialBody);
+    setFood(placeFood(initialBody));
     setScore(0);
-    setSpeed(INITIAL_SPEED);
-    setIsPlaying(true);
-    setIsGameOver(false);
+    setMoves(0);
     setGameTime(0);
-  };
+    setPhase('playing');
+  }
 
-  const resetGame = () => {
-    playAudio('click');
-    setSnake([{ x: 10, y: 10 }]);
-    setDirection({ x: 1, y: 0 });
-    setFood({ x: 5, y: 5 });
-    setScore(0);
-    setSpeed(INITIAL_SPEED);
-    setIsPlaying(false);
-    setIsGameOver(false);
-    setGameTime(0);
-  };
+  function steer(next: Point) {
+    const queue = turns.current;
+    const last = queue[queue.length - 1] || direction.current;
+    if (queue.length < 2 && last.x * next.x + last.y * next.y === 0) queue.push(next);
+  }
 
-  // Game timer
   useEffect(() => {
-    if (isPlaying && !isGameOver) {
-      timerRef.current = setInterval(() => {
-        setGameTime(t => t + 1);
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
-    }
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => setGameTime(t => t + 1), 1000);
+    const pause = () => { if (document.hidden) setPhase('paused'); };
+    document.addEventListener('visibilitychange', pause);
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', pause);
     };
-  }, [isPlaying, isGameOver]);
+  }, [isPlaying]);
 
-  // Game loop
   useEffect(() => {
-    if (isPlaying && !isGameOver) {
-      gameLoopRef.current = setInterval(() => {
-        setSnake(prev => {
-          const head = prev[0];
-          const newHead = {
-            x: (head.x + direction.x + GRID_SIZE) % GRID_SIZE,
-            y: (head.y + direction.y + GRID_SIZE) % GRID_SIZE
-          };
+    if (!isPlaying) return;
+    const timer = window.setTimeout(() => {
+      direction.current = turns.current.shift() || direction.current;
+      const next = advance(snake, direction.current, food);
+      const points = score + (next.ate ? (moves < 16 ? 20 : 10) : 0);
+      const pellet = next.ate ? placeFood(next.body) : food;
+      setSnake(next.body);
+      setScore(points);
+      setMoves(next.ate ? 0 : moves + 1);
+      setFood(pellet);
+      if (next.crashed || !pellet) {
+        setPhase('over');
+        if (points > highScore) {
+          setHighScore(points);
+          localStorage.setItem('snake_highscore', String(points));
+        }
+        recordGamePlayed('snake', points);
+        updateXp(Math.floor(points / 10));
+        playAudio(next.crashed ? 'error' : 'victory');
+      } else if (next.ate) playAudio('success');
+    }, speed);
+    return () => clearTimeout(timer);
+  }, [isPlaying, snake, food, speed, score, moves, highScore]);
 
-          // Check self-collision
-          if (prev.some(seg => seg.x === newHead.x && seg.y === newHead.y)) {
-            setIsGameOver(true);
-            setIsPlaying(false);
-            if (score > highScore) {
-              setHighScore(score);
-              localStorage.setItem('snake_highscore', String(score));
-            }
-            recordGamePlayed('snake', score);
-            updateXp(Math.floor(score / 10));
-            playAudio('error');
-            return prev;
-          }
-
-          // Check food collision
-          if (newHead.x === food.x && newHead.y === food.y) {
-            playAudio('success');
-            const newScore = score + 10 + Math.floor(gameTime / 10);
-            setScore(newScore);
-            setFood(generateFood());
-            // Increase speed every 50 points
-            setSpeed(s => Math.max(50, INITIAL_SPEED - Math.floor(newScore / 50) * 10));
-            return [newHead, ...prev];
-          }
-
-          return [newHead, ...prev.slice(0, -1)];
-        });
-      }, speed);
-    }
-
-    return () => {
-      if (gameLoopRef.current) clearInterval(gameLoopRef.current);
-    };
-  }, [isPlaying, isGameOver, direction, food, speed, score, highScore, gameTime]);
-
-  // Keyboard controls
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isPlaying || isGameOver) return;
-      
-      const key = e.key;
-      if (key === 'ArrowUp' && direction.y !== 1) {
-        setDirection({ x: 0, y: -1 });
-      } else if (key === 'ArrowDown' && direction.y !== -1) {
-        setDirection({ x: 0, y: 1 });
-      } else if (key === 'ArrowLeft' && direction.x !== 1) {
-        setDirection({ x: -1, y: 0 });
-      } else if (key === 'ArrowRight' && direction.x !== -1) {
-        setDirection({ x: 1, y: 0 });
+    const handle = (event: KeyboardEvent) => {
+      if (phase !== 'playing' && phase !== 'paused') return;
+      if (event.code === 'Space' && !(event.target instanceof HTMLButtonElement)) {
+        event.preventDefault();
+        if (!event.repeat) setPhase(phase === 'paused' ? 'playing' : 'paused');
       }
+      const next = keys[controls[event.key.toLowerCase()] || event.key];
+      if (next && isPlaying) { event.preventDefault(); steer(next); }
     };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [direction, isPlaying, isGameOver]);
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  }, [phase, isPlaying]);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -157,7 +112,7 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <button 
-            onClick={onBack}
+            aria-label="Back to arcade" onClick={onBack}
             className="p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -186,11 +141,11 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
           
           <div className="flex gap-2">
             <button
-              onClick={isPlaying ? resetGame : startGame}
+              onClick={() => isPlaying ? setPhase('paused') : phase === 'paused' ? setPhase('playing') : startGame()}
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-black font-bold flex items-center gap-2"
             >
               <Play className="w-4 h-4" />
-              {isPlaying ? 'Reset' : 'Start'}
+              {isPlaying ? 'Pause' : phase === 'paused' ? 'Resume' : 'Start'}
             </button>
           </div>
         </div>
@@ -198,39 +153,33 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
         {/* Game Board */}
         <div className="relative bg-black/40 rounded-2xl border border-white/10 p-4 mb-4">
           <div 
-            className="relative bg-slate-900 rounded-xl overflow-hidden"
-            style={{
-              width: '100%',
-              aspectRatio: '1',
-              maxHeight: '60vh'
+            className="snake-arena relative mx-auto rounded-xl overflow-hidden"
+            onPointerDown={e => {
+              if (!isPlaying) return;
+              touch.current = { x: e.clientX, y: e.clientY };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerCancel={() => { touch.current = null; }}
+            onPointerUp={e => {
+              const start = touch.current;
+              touch.current = null;
+              if (!start || !isPlaying) return;
+              const dx = e.clientX - start.x, dy = e.clientY - start.y;
+              if (Math.max(Math.abs(dx), Math.abs(dy)) >= 10)
+                steer(Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) });
             }}
           >
-            {/* Grid */}
-            <div 
-              className="absolute inset-0 grid"
-              style={{
-                gridTemplateColumns: `repeat(${GRID_SIZE}, 1fr)`,
-                gridTemplateRows: `repeat(${GRID_SIZE}, 1fr)`
-              }}
-            >
-              {Array.from({ length: GRID_SIZE * GRID_SIZE }).map((_, i) => (
-                <div 
-                  key={i} 
-                  className="border border-white/5"
-                />
-              ))}
-            </div>
-
             {/* Food */}
             {food && (
               <motion.div
                 initial={{ scale: 0 }}
                 animate={{ scale: 1 }}
-                className="absolute w-[5%] h-[5%] bg-red-500 rounded-full shadow-lg shadow-red-500/50"
+                className="absolute w-[5%] h-[5%] rounded-full border-2 border-black/40"
                 style={{
+                  background: moves < 16 ? '#ffd166' : '#ff7689',
                   left: `${(food.x / GRID_SIZE) * 100}%`,
                   top: `${(food.y / GRID_SIZE) * 100}%`,
-                  transform: 'translate(50%, 50%)'
+                  padding: '1px'
                 }}
               />
             )}
@@ -243,7 +192,7 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
                 style={{
                   left: `${(seg.x / GRID_SIZE) * 100}%`,
                   top: `${(seg.y / GRID_SIZE) * 100}%`,
-                  transform: 'translate(50%, 50%)'
+                  padding: '1px'
                 }}
               >
                 <div 
@@ -260,10 +209,10 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
                 className="absolute inset-0 bg-black/80 flex items-center justify-center"
               >
                 <div className="text-center">
-                  <h2 className="text-3xl font-black text-red-500 mb-2">GAME OVER</h2>
+                  <h2 className="text-3xl font-black text-red-500 mb-2">{food ? 'GAME OVER' : 'BOARD CLEARED'}</h2>
                   <p className="text-white mb-4">Score: <span className="text-emerald-400 font-bold">{score}</span></p>
                   <button
-                    onClick={startGame}
+                    onClick={phase === 'paused' ? () => setPhase('playing') : startGame}
                     className="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-black font-bold flex items-center gap-2 mx-auto"
                   >
                     <RefreshCw className="w-4 h-4" />
@@ -277,13 +226,13 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
             {!isPlaying && !isGameOver && (
               <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-slate-400 mb-4">Use arrow keys to control the snake</p>
+                  <p className="text-slate-400 mb-4">{phase === 'paused' ? 'Paused' : 'Collect the glowing pellets'}</p>
                   <button
-                    onClick={startGame}
+                    onClick={phase === 'paused' ? () => setPhase('playing') : startGame}
                     className="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-black font-bold flex items-center gap-2 mx-auto"
                   >
                     <Play className="w-4 h-4" />
-                    Start Game
+                    {phase === 'paused' ? 'Resume game' : 'Start game'}
                   </button>
                 </div>
               </div>
@@ -293,8 +242,8 @@ export default function SnakeGame({ onBack, playAudio, updateXp, recordGamePlaye
 
         {/* Instructions */}
         <div className="text-center text-slate-500 text-sm">
-          <p>Use <span className="text-white font-bold">Arrow Keys</span> to move</p>
-          <p>Eat food to grow and earn points</p>
+          <p>Swipe or use arrow keys / WASD to turn. Space pauses.</p>
+          <p>Gold pellets score 20 points. After 16 moves they turn pink and score 10.</p>
         </div>
       </div>
     </div>

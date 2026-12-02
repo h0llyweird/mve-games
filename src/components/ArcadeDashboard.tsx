@@ -50,6 +50,18 @@ const CATEGORY_COLORS: Record<GameCategory, { badge: string; dot: string; text: 
   }
 };
 
+const previews: Record<Exclude<GameType, 'dashboard'>, string> = {
+  sudoku: '8  ·  4 │ ·  9  ·\n·  6  · │ 1  ·  3\n2  ·  9 │ ·  4  ·',
+  solitaire: '╭───╮ ╭───╮ ╭───╮\n│ A │ │ 2 │ │ 3 │\n│ ♠ │ │ ♥ │ │ ♣ │',
+  chess: '♜ ♞ ♝ ♛ ♚ ♝ ♞ ♜\n♟ ♟ ♟ ♟ · ♟ ♟ ♟\n· · · · ♟ · · ·',
+  wordsearch: 'S  E  A  R  C  H\nM  K  T  L  O  P\nD  A  Y  W  I  N',
+  memory: '╭──╮  ╭──╮  ╭──╮\n│✦ │  │? │  │✦ │\n╰──╯  ╰──╯  ╰──╯',
+  snake: '      ▪▪▪▪▪●    ◆\n      ▪          \n ▪▪▪▪▪▪          ',
+  breakout: '▰ ▰ ▰ ▰ ▰ ▰ ▰ ▰\n▰ ▰ ▰     ▰ ▰ ▰\n       ●    ▬▬▬',
+  pong: '▌       ┆        \n▌   ●   ┆       ▐\n        ┆       ▐',
+  tetris: '      ▣ ▣        \n        ▣ ▣      \n▣ ▣ ▣       ▣ ▣ ▣'
+};
+
 const ARCADE_GAMES = [
   {
     id: 'sudoku' as GameType,
@@ -105,8 +117,8 @@ const ARCADE_GAMES = [
     id: 'snake' as GameType,
     title: 'SNAKE RUSH',
     category: 'arcade' as GameCategory,
-    description: 'Classic snake game. Eat food, grow longer, avoid walls and yourself. How long can you survive?',
-    features: ['Smooth movement', 'Score tracking', 'Increasing speed'],
+    description: 'Chase gold pellets across a wraparound grid. Plan tight turns before the bonus expires.',
+    features: ['Swipe or keyboard controls', 'Gold pellet bonus', 'Increasing speed'],
     accent: 'from-green-500 to-emerald-600',
     shadowColor: 'rgba(34, 197, 94, 0.4)',
     icon: '🐍',
@@ -260,7 +272,7 @@ export default function ArcadeDashboard({
                   </div>
                 ) : (
                     <h2 className="text-3xl md:text-4.5xl font-serif italic tracking-tight leading-none text-left flex items-center gap-3" style={{ fontFamily: 'var(--font-serif)' }}>
-                    Welcome, <span className="text-[#4B5563] not-italic font-sans font-black tracking-normal uppercase text-2xl md:text-3xl ml-1">{profileName}</span>
+                    Welcome, <span className="text-current not-italic font-sans font-black tracking-normal uppercase text-2xl md:text-3xl ml-1">{profileName}</span>
                     <button 
                       onClick={() => setEditingName(true)}
                       className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 active:scale-95 transition-all text-slate-400 hover:text-white cursor-pointer"
@@ -324,18 +336,10 @@ export default function ArcadeDashboard({
                   {!darkMode && <div className={`absolute -top-32 -right-32 w-64 h-64 rounded-full blur-[100px] opacity-10 group-hover:opacity-20 transition-opacity duration-300 bg-current ${catTheme.text}`} />}
 
                   <div>
-                    <div className="flex items-start justify-between gap-4 mb-4">
-                      <div className="w-12 h-12 rounded-2xl bg-black/40 border border-white/5 flex items-center justify-center text-3xl filter drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)] select-none">
-                        {game.icon}
-                      </div>
-
-                      <div className="flex flex-col items-end">
-                        <span className={`px-2.5 py-1 text-[9px] font-bold tracking-[0.15em] rounded-lg select-none uppercase border ${catTheme.badge}`}>
-                          {game.category}
-                        </span>
-                      </div>
+                    <div className={`cabinet-preview bg-gradient-to-br ${game.accent}`} aria-hidden="true">
+                      <pre>{previews[game.id as Exclude<GameType, 'dashboard'>]}</pre>
                     </div>
-
+                    <span className={`text-[10px] font-bold tracking-widest uppercase ${catTheme.text}`}>{game.category}</span>
                     <h3 className={`text-lg font-black tracking-tight mb-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>{game.title}</h3>
                     <p className={`text-xs leading-relaxed ${darkMode ? 'text-white/60' : 'text-slate-600'}`}>{game.description}</p>
 
@@ -351,7 +355,7 @@ export default function ArcadeDashboard({
 
                   <div className="flex items-center justify-between border-t border-white/5 pt-4">
                     <div className="text-xs font-mono">
-                      <span className="text-slate-500 block text-[9px] font-bold tracking-wider">LIFETIME SCORE</span>
+                      <span className="text-slate-500 block text-[9px] font-bold tracking-wider">BEST SCORE</span>
                       <span className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>{stats.highScores[game.id as Exclude<GameType, 'dashboard'>] || 0} PTS</span>
                     </div>
 
@@ -359,7 +363,7 @@ export default function ArcadeDashboard({
                       onClick={() => { playAudio('click'); onSelectGame(game.id); }}
                       className="py-2 px-6 rounded-2xl bg-[#4B5563] hover:bg-[#5D6874] text-white font-black text-xs cursor-pointer flex items-center gap-1.5 shadow-[0_4px_12px_rgba(75,85,99,0.25)] active:scale-[0.97] transition-all"
                     >
-                      <span>LAUNCH PORTAL</span>
+                      <span>PLAY GAME</span>
                       <ChevronRight className="w-4 h-4 text-white stroke-[3]" />
                     </button>
                   </div>
